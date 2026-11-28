@@ -15,7 +15,7 @@ class Remote(BaseHTTPRequestHandler):
         self.requests.append(self.path)
         if self.path == "/buttons":
             body = json.dumps(self.buttons).encode()
-        elif self.path == "/button?name=MATRIX":
+        elif self.path.startswith("/button?name="):
             body = b"ok"
         else:
             self.send_error(404)
@@ -40,5 +40,7 @@ if __name__ == "__main__":
             server.shutdown()
             worker.join()
     assert Remote.requests.count("/buttons") >= 3, Remote.requests
-    assert Remote.requests.count("/button?name=MATRIX") == 1, Remote.requests
-    print("PASS device button discovery, pagination, and dispatch of a restored named mapping")
+    commands = [path.removeprefix("/button?name=") for path in Remote.requests
+                if path.startswith("/button?name=")]
+    assert commands == ["MATRIX", "PLAY", "STOP", "STOP", "STOP", "REC", "PLAY"], commands
+    print("PASS button discovery, restored mapping dispatch, shared CC cycling and wrap, and independent note binding")

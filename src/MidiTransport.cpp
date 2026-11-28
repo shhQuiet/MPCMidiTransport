@@ -52,7 +52,7 @@ constexpr int modeParam(int row) { return kPickerVisible + 1 + row; }
 enum PickerParameter {
     PickerStatus = modeParam(kMaxRows), PickerPosition, PickerBack, PickerMore,
     PickerNavigation, FirstChoiceName, FirstChoiceVisible = FirstChoiceName + kChoicesPerPage,
-    ParamCount = FirstChoiceVisible + kChoicesPerPage
+    InfoMore = FirstChoiceVisible + kChoicesPerPage, ParamCount
 };
 enum class DiscoveryStatus { Loading, Unavailable, Empty, Ready };
 
@@ -207,6 +207,7 @@ public:
             const auto number = std::to_string(slot + 1);
             addSetting(mpc::boolParam(("choice-visible-" + number).c_str(), ("Choice Visible " + number).c_str(), false));
         }
+        addSetting(mpc::boolParam("info-more", "Info More", false));
         for (auto& dirty : changed_)
             dirty.store(false);
         worker_ = std::thread([this] { dispatchCommands(); });
@@ -221,12 +222,15 @@ public:
     void reset() override
     {
         inputStates_.fill(InputState::Unseen);
+        nextRows_.fill(0);
+        learnedPresses_.fill(false);
         cancelLearn();
         for (int row = 0; row < kMaxRows; ++row)
             setDisplayed(rowParam(row, Learn), 0);
         setDisplayed(OpenPicker, 0);
         setDisplayed(kPickerVisible, 0);
         setDisplayed(PickButton, 0);
+        setDisplayed(InfoMore, 0);
     }
 
     void parameterChanged(int index, float value) override
@@ -369,6 +373,9 @@ public:
     void loadExtraState(const uint8_t* data, size_t size) override
     {
         const std::lock_guard<std::mutex> lock(rowsMutex_);
+        nextRows_.fill(0);
+        learnedPresses_.fill(false);
+        setDisplayed(InfoMore, 0);
         namedTargets_ = {};
         if (size != 1 + kMaxRows * ButtonName{}.size() || data[0] != 1)
             return;
@@ -398,7 +405,7 @@ public:
 
             const int key = midi.channel() * kControllers + midi.data[1];
             const int input = key + (cc ? 0 : kMessageRange);
-            const bool down = cc ? midi.controllerValue() >= 64 : midi.isNoteOn();
+            const bool down = cc ? midi.controllerValue() != 0 : midi.isNoteOn();
             const auto state = down ? InputState::Pressed : InputState::Released;
             const bool changed = inputStates_[input] != state;
             inputStates_[input] = state;
@@ -413,22 +420,31 @@ public:
             {
                 if (getBool(modeParam(learning)) ? changed : momentaryTrigger)
                 {
-                    for (int row = 0; row < count; ++row)
-                        if (row != learning && getInt(rowParam(row, Binding)) == binding)
-                            setDisplayed(rowParam(row, Binding), 0);
+                    const int previousBinding = getInt(rowParam(learning, Binding));
+                    if (previousBinding)
+                        nextRows_[previousBinding - 1] = 0;
+                    nextRows_[input] = 0;
+                    learnedPresses_[input] = down;
                     setDisplayed(rowParam(learning, Binding), binding);
                     setDisplayed(rowParam(learning, Learn), 0);
                 }
                 continue;
             }
 
-            for (int row = 0; row < count; ++row)
+            if (!down && learnedPresses_[input])
             {
+                learnedPresses_[input] = false;
+                continue;
+            }
+            for (int offset = 0; offset < count; ++offset)
+            {
+                const int row = (nextRows_[input] + offset) % count;
                 const int target = getInt(rowParam(row, Target));
-                if (target && getInt(rowParam(row, Binding)) == binding)
+                if (target && getInt(rowParam(row, Binding)) == binding &&
+                    (getBool(modeParam(row)) ? changed : momentaryTrigger) &&
+                    enqueue(targetName(row, target)))
                 {
-                    if (getBool(modeParam(row)) ? changed : momentaryTrigger)
-                        enqueue(targetName(row, target));
+                    nextRows_[input] = (row + 1) % count;
                     break;
                 }
             }
@@ -442,7 +458,7 @@ private:
         info.name = "MIDI Transport";
         info.vendor = "Elsewave";
         info.uniqueId = MPC_FOURCC('E', 'L', 'm', 't');
-        info.version = 1005;
+        info.version = 1100;
         info.isInstrument = true;
         info.numInputs = 0;
         info.numOutputs = 2;
@@ -510,6 +526,9 @@ private:
             return;
 
         cancelLearn();
+        for (auto& next : nextRows_)
+            if (next > row)
+                --next;
         for (int next = row + 1; next < count; ++next)
         {
             namedTargets_[next - 1] = namedTargets_[next];
@@ -535,10 +554,10 @@ private:
         }
     }
 
-    void enqueue(std::string_view name)
+    bool enqueue(std::string_view name)
     {
         if (name.empty())
-            return;
+            return false;
         const unsigned write = write_.load(std::memory_order_relaxed);
         const unsigned next = (write + 1) % kQueueSize;
         if (next != read_.load(std::memory_order_acquire))
@@ -547,7 +566,9 @@ private:
             std::copy(name.begin(), name.end(), button.begin());
             button[name.size()] = '\0';
             write_.store(next, std::memory_order_release);
+            return true;
         }
+        return false;
     }
 
     void dispatchCommands()
@@ -594,6 +615,8 @@ private:
     std::mutex rowsMutex_;
     std::array<std::atomic<bool>, ParamCount> changed_;
     std::array<InputState, 2 * kMessageRange> inputStates_{};
+    std::array<uint8_t, 2 * kMessageRange> nextRows_{};
+    std::array<bool, 2 * kMessageRange> learnedPresses_{};
     std::array<ButtonName, kMaxRows> namedTargets_{};
     std::mutex pickerMutex_;
     std::atomic<unsigned> pickerRequest_{0};

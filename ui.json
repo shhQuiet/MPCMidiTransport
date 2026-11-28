@@ -1,3 +1,6 @@
 {
-  "pages": [{ "name": "CONTROL", "controls": [] }]
+  "pages": [
+    { "name": "CONTROL", "controls": [] },
+    { "name": "INFO", "controls": [] }
+  ]
 }

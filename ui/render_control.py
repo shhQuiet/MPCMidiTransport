@@ -6,6 +6,8 @@ import sys
 
 from PIL import Image, ImageDraw, ImageFont
 
+from render_info import render_info
+
 
 BACKGROUND = "ff14161a"
 TEXT = "fff3f5f8"
@@ -180,7 +182,7 @@ def bind_skin(project, skins, sdk):
     path = skins / "TUI.json"
     skin = json.loads(path.read_text(), object_pairs_hook=ui.Obj)
     page_data = field(skin, "pageData")
-    tab, = field(page_data, "tabs")
+    tabs = {field(tab, "tabName"): tab for tab in field(page_data, "tabs")}
     definitions = field(field(page_data, "componentDefinitions"), "localComponentDefinitions")
     panels = []
     for name, children, condition, image in (
@@ -192,7 +194,18 @@ def bind_skin(project, skins, sdk):
         panels.append(ui.entry(name, name, ui.obj(("version", 1), ("handleName", "Data")),
                                "0 0 1280 628", "No", "Hide", "Always",
                                remap=[("Data", handles["Picker Visible"])], invalidating=[condition]))
-    replace(tab, "componentDefinition", ui.component_definition([], panels, BACKGROUND))
+    replace(tabs["CONTROL"], "componentDefinition", ui.component_definition([], panels, BACKGROUND))
+
+    controls = []
+    for page, image in enumerate(render_info(project, skins)):
+        data = ui.obj(("version", 2), ("imageType", "Regular"), ("colour", "0"), ("image", image))
+        controls.append(ui.entry(f"Info page {page + 1}", "Image", data, "0 0 1280 628",
+                                 "No", "Hide", "Always",
+                                 invalidating=[indexed("Info More", page, 2)]))
+    more = artwork("info-more", "More", 152)
+    back = artwork("info-back", "Back", 152)
+    button("Info navigation", "Info More", (1088, 564, 152, BUTTON_HEIGHT), more, [], on=back)
+    replace(tabs["INFO"], "componentDefinition", ui.component_definition([], controls, BACKGROUND))
 
     replacements = {
         "Page": [str(i) for i in range(page_count)],

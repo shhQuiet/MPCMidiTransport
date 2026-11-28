@@ -181,6 +181,9 @@ int main(int argc, char** argv)
 
     set(plugin, "Learn 1", 1);
     set(plugin, "Open Picker", 2.0f / 40);
+    assert(value(plugin, "Info More") == "Off");
+    set(plugin, "Info More", 1);
+    assert(value(plugin, "Info More") == "On");
     void* chunk = nullptr;
     const auto size = plugin->dispatcher(plugin, effGetChunk, 0, 0, &chunk, 0);
     assert(size > 0 && chunk);
@@ -195,6 +198,7 @@ int main(int argc, char** argv)
     deliver(restored);
     assert(value(restored, "Open Picker") == "0");
     assert(value(restored, "Learn 1") == "Learn");
+    assert(value(restored, "Info More") == "Off");
     assert(value(restored, "Target 1") == "STOP");
     assert(value(restored, "Binding 1") == "Ch 3 / CC 104");
     assert(value(restored, "Target 2") == "FULL-LEVEL");
@@ -214,6 +218,48 @@ int main(int argc, char** argv)
     if (remote)
         assert(value(restored, "Target 2") == "MATRIX");
     close(restored);
+
+    if (remote)
+    {
+        auto* cycle = create(host);
+        prepare(cycle);
+        const char* targets[] = {"Target 1", "Target 2", "Target 3"};
+        const char* learns[] = {"Learn 1", "Learn 2", "Learn 3"};
+        const char* bindings[] = {"Binding 1", "Binding 2", "Binding 3"};
+        const int actions[] = {2, 1, 4}; // PLAY, STOP, REC
+        for (int row = 0; row < 3; ++row)
+        {
+            set(cycle, "Add Row", 1);
+            set(cycle, targets[row], actions[row] / 35.0f);
+            set(cycle, learns[row], 1);
+            deliver(cycle, 0xB2, 104, 1);
+            deliver(cycle, 0xB2, 104, 0);
+        }
+        for (const auto* binding : bindings)
+            assert(value(cycle, binding) == "Ch 3 / CC 104");
+
+        set(cycle, "Add Row", 1);
+        set(cycle, "Target 4", 1.0f / 35); // STOP
+        set(cycle, "Toggle 4", 1);
+        set(cycle, "Learn 4", 1);
+        deliver(cycle, 0x90, 61, 127);
+        deliver(cycle, 0x80, 61, 64); // The release completing Learn is silent.
+        assert(value(cycle, "Binding 4") == "Ch 1 / Note 61");
+
+        for (int press = 0; press < 4; ++press)
+        {
+            deliver(cycle, 0xB2, 104, 1);
+            deliver(cycle, 0xB2, 104, 127); // Same on state.
+            deliver(cycle, 0xB2, 104, 0);
+            if (press == 0)
+            {
+                deliver(cycle, 0x90, 61, 1);
+                deliver(cycle, 0x90, 61, 0);
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        close(cycle);
+    }
     dlclose(library);
     std::puts("PASS VST load, silent output, MIDI Learn, mode defaults, saved mappings, transient reset, row removal");
 }
